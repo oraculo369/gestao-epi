@@ -8,7 +8,10 @@ st.set_page_config(page_title="Módulo - EPIs", layout="wide")
 
 
 def conectar_banco():
-    return psycopg2.connect(st.secrets["DATABASE_URL"], sslmode="require")
+    db_url = st.secrets.get("DATABASE_URL", "").strip()
+    if not db_url:
+        raise ValueError("A variável DATABASE_URL não foi encontrada nos Secrets do Streamlit.")
+    return psycopg2.connect(db_url, sslmode="require")
 
 
 def carregar_dataframe(query, conn):
