@@ -17,7 +17,7 @@ def verificar_login():
     if not st.session_state["autenticado"]:
         col_esq, col_centro, col_dir = st.columns([1, 1.5, 1])
         with col_centro:
-            st.markdown("## 🔒 Acesso Restrito — Gestão de EPIs")
+            st.markdown("## Acesso Restrito — Gestão de EPIs")
             st.caption("Insira a senha administrativa para acessar o painel.")
             with st.form("form_login"):
                 senha_digitada = st.text_input("Senha de Acesso", type="password")
@@ -29,7 +29,7 @@ def verificar_login():
                     st.session_state["autenticado"] = True
                     st.rerun()
                 else:
-                    st.error("❌ Senha incorreta. Tente novamente.")
+                    st.error("Senha incorreta. Tente novamente.")
         st.stop()
 
 
@@ -59,29 +59,29 @@ def carregar_dataframe(query, conn):
 # =====================================================================
 col_titulo, col_sair = st.columns([6, 1])
 with col_titulo:
-    st.markdown("# 📊 Painel Administrativo — Gestão Geral")
+    st.markdown("# Painel Administrativo — Gestão Geral")
 with col_sair:
     st.write("")
-    if st.button("🚪 Sair", use_container_width=True):
+    if st.button("Sair", use_container_width=True):
         st.session_state["autenticado"] = False
         st.rerun()
 
 menu_admin = st.segmented_control(
     "Módulos Administrativos:",
-    options=["🛡️ Gestão de EPIs"],
-    default="🛡️ Gestão de EPIs"
+    options=["Gestão de EPIs"],
+    default="Gestão de EPIs"
 )
 st.markdown("---")
 
-if menu_admin == "🛡️ Gestão de EPIs":
+if menu_admin == "Gestão de EPIs":
     st.subheader("Controle de Entrega e Ficha de EPIs")
 
     aba_home, aba_cadastrar, aba_historico, aba_operadores, aba_produtos = st.tabs([
-        "🏠 Indicadores e Gráficos",
-        "📋 Registrar Nova Entrega",
-        "🔍 Consultar Ficha de EPI por Operador",
-        "👥 Cadastrar/Editar Operadores",
-        "🦺 Cadastrar/Editar EPIs"
+        "Indicadores e Gráficos",
+        "Registrar Nova Entrega",
+        "Consultar Ficha de EPI por Operador",
+        "Cadastrar/Editar Operadores",
+        "Cadastrar/Editar EPIs"
     ])
 
     try:
@@ -135,9 +135,9 @@ if menu_admin == "🛡️ Gestão de EPIs":
     # ABA 1: HOME (INDICADORES E GRÁFICOS)
     # =====================================================================
     with aba_home:
-        st.write("### 📈 Painel Visual e Filtros Analíticos de EPIs")
+        st.write("### Painel Visual e Filtros Analíticos de EPIs")
 
-        if st.button("🔄 Atualizar Dados", key="btn_refresh_home"):
+        if st.button("Atualizar Dados", key="btn_refresh_home"):
             st.rerun()
 
         df_entregues = df_geral[df_geral["Status"] == "Entregue"] if not df_geral.empty else pd.DataFrame()
@@ -148,14 +148,14 @@ if menu_admin == "🛡️ Gestão de EPIs":
 
         kpi1, kpi2, kpi3, kpi4 = st.columns(4)
         with kpi1:
-            st.metric(label="✅ EPIs Entregues", value=total_entregues)
+            st.metric(label="EPIs Entregues", value=total_entregues)
         with kpi2:
-            st.metric(label="⏳ Solicitados", value=total_solicitados)
+            st.metric(label="Solicitados", value=total_solicitados)
         with kpi3:
-            st.metric(label="👷 Operadores", value=total_operadores)
+            st.metric(label="Operadores", value=total_operadores)
         with kpi4:
             st.metric(
-                label="💰 Custo Total (Entregues)",
+                label="Custo Total (Entregues)",
                 value=f"R$ {custo_total_entregue:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
             )
 
@@ -164,7 +164,7 @@ if menu_admin == "🛡️ Gestão de EPIs":
         if df_geral.empty:
             st.info("Nenhum registro de EPI encontrado no banco de dados para gerar gráficos.")
         else:
-            with st.expander("🔍 Filtrar Painel por Status ou Centro de Custo / Setor", expanded=True):
+            with st.expander("Filtrar Painel por Status ou Centro de Custo / Setor", expanded=True):
                 c1, c2 = st.columns(2)
                 with c1:
                     lista_status = ["TODOS"] + sorted(list(df_geral["Status"].unique()))
@@ -182,17 +182,17 @@ if menu_admin == "🛡️ Gestão de EPIs":
             col_grafico1, col_grafico2 = st.columns(2)
 
             with col_grafico1:
-                st.write("**📦 Distribuição por Tipo de EPI (Volumetria)**")
+                st.write("**Distribuição por Tipo de EPI (Volumetria)**")
                 contagem_epis = df_filtrado_home["EPI"].value_counts()
                 st.bar_chart(contagem_epis, horizontal=True, color="#3B82F6")
 
             with col_grafico2:
-                st.write("**🏭 Custo de EPIs por Centro de Custo / Setor (R$)**")
+                st.write("**Custo de EPIs por Centro de Custo / Setor (R$)**")
                 custo_setores = df_filtrado_home.groupby("Centro de Custo / Setor")["Valor (R$)"].sum().sort_values(ascending=False)
                 st.bar_chart(custo_setores, horizontal=True, color="#10B981")
 
             st.markdown("---")
-            st.write("### 🧮 Matriz Cruzada: Quantidade de EPIs por Centro de Custo / Setor")
+            st.write("### Matriz Cruzada: Quantidade de EPIs por Centro de Custo / Setor")
 
             if df_filtrado_home.empty:
                 st.warning("Nenhum dado corresponde aos filtros selecionados acima.")
@@ -211,9 +211,9 @@ if menu_admin == "🛡️ Gestão de EPIs":
     # =====================================================================
     with aba_cadastrar:
         if df_operadores_bd.empty:
-            st.warning("⚠️ Nenhum operador cadastrado. Cadastre um operador na aba 'Cadastrar/Editar Operadores' antes de registrar entregas.")
+            st.warning("Nenhum operador cadastrado. Cadastre um operador na aba 'Cadastrar/Editar Operadores' antes de registrar entregas.")
         elif df_produtos_bd.empty:
-            st.warning("⚠️ Nenhum EPI cadastrado. Cadastre um produto na aba 'Cadastrar/Editar EPIs' antes de registrar entregas.")
+            st.warning("Nenhum EPI cadastrado. Cadastre um produto na aba 'Cadastrar/Editar EPIs' antes de registrar entregas.")
         else:
             opcoes_operadores = {
                 f"{row['Código']} - {row['Nome do Operador']} ({row['Centro de Custo']})": row["Código"]
@@ -255,7 +255,7 @@ if menu_admin == "🛡️ Gestão de EPIs":
                 )
                 st.markdown("---")
                 declarar_obrigatorio = st.checkbox(
-                    "⚠️ Confirmo e declaro que o uso deste equipamento selecionado "
+                    "Confirmo e declaro que o uso deste equipamento selecionado "
                     "é obrigatório e indispensável para o operador.",
                     value=False,
                 )
@@ -266,12 +266,12 @@ if menu_admin == "🛡️ Gestão de EPIs":
 
                 if not declarar_obrigatorio:
                     st.error(
-                        f"❌ Ação Bloqueada: Você precisa confirmar que o uso de "
+                        f"Ação Bloqueada: Você precisa confirmar que o uso de "
                         f"'{tipo_epi}' é OBRIGATÓRIO para registrar a entrega!"
                     )
                 elif ca_limpo and not ca_limpo.isdigit():
                     st.error(
-                        "❌ Erro de Validação: O número do C.A. deve conter "
+                        "Erro de Validação: O número do C.A. deve conter "
                         "apenas números (ex: 12345) ou ficar em branco."
                     )
                 else:
@@ -312,7 +312,7 @@ if menu_admin == "🛡️ Gestão de EPIs":
                     conn.commit()
                     conn.close()
                     st.success(
-                        f"📦 Entrega de '{tipo_epi}' (R$ {valor_epi:.2f}) "
+                        f"Entrega de '{tipo_epi}' (R$ {valor_epi:.2f}) "
                         f"para {operador_selecionado} registrada com sucesso!"
                     )
                     st.rerun()
@@ -323,7 +323,7 @@ if menu_admin == "🛡️ Gestão de EPIs":
     with aba_historico:
         st.write("### Histórico e Edição de Fichas de Cautela")
         st.caption(
-            "💡 Dica: Dê dois cliques na coluna 'Status' para alterá-lo. "
+            "Dica: Dê dois cliques na coluna 'Status' para alterá-lo. "
             "O sistema salvará na hora!"
         )
 
@@ -433,7 +433,7 @@ if menu_admin == "🛡️ Gestão de EPIs":
 
             st.markdown("---")
             st.write(
-                "#### 📄 Exportar Ficha de Cautela "
+                "#### Exportar Ficha de Cautela "
                 "para Auditoria / Assinatura (NR-06)"
             )
             df_exportacao = df_editado.copy()
@@ -449,7 +449,7 @@ if menu_admin == "🛡️ Gestão de EPIs":
                 f"{datetime.now().strftime('%Y%m%d')}.csv"
             )
             st.download_button(
-                label="📥 Baixar Ficha de EPI (Abrir no Excel)",
+                label="Baixar Ficha de EPI (Abrir no Excel)",
                 data=csv_bytes,
                 file_name=nome_arquivo,
                 mime="text/csv",
@@ -459,7 +459,7 @@ if menu_admin == "🛡️ Gestão de EPIs":
     # ABA 4: CADASTRAR/EDITAR OPERADORES
     # =====================================================================
     with aba_operadores:
-        st.write("### 👥 Gestão de Operadores e Centros de Custo")
+        st.write("### Gestão de Operadores e Centros de Custo")
         setores_padrao = [
             "SOLDAGEM",
             "MONTAGEM GERAL",
@@ -512,11 +512,11 @@ if menu_admin == "🛡️ Gestão de EPIs":
             )
             if not novo_id or not novo_nome:
                 st.error(
-                    "❌ Os campos Código e Nome Completo são obrigatórios!"
+                    "Os campos Código e Nome Completo são obrigatórios!"
                 )
             elif not cc_final:
                 st.error(
-                    "❌ Digite o nome do novo Centro de Custo "
+                    "Digite o nome do novo Centro de Custo "
                     "ou selecione um da lista!"
                 )
             else:
@@ -533,14 +533,14 @@ if menu_admin == "🛡️ Gestão de EPIs":
                     )
                     conn.commit()
                     st.success(
-                        f"✅ Operador {novo_nome} ({novo_id}) vinculado ao setor "
+                        f"Operador {novo_nome} ({novo_id}) vinculado ao setor "
                         f"'{cc_final}' com sucesso!"
                     )
                     st.rerun()
                 except IntegrityError:
                     conn.rollback()
                     st.error(
-                        f"❌ Erro: O código '{novo_id}' já está em uso "
+                        f"Erro: O código '{novo_id}' já está em uso "
                         "por outro operador."
                     )
                 finally:
@@ -548,11 +548,11 @@ if menu_admin == "🛡️ Gestão de EPIs":
 
         st.markdown("---")
         st.write(
-            "### 📝 Editar Operadores e Transferir "
+            "### Editar Operadores e Transferir "
             "Setor / Centro de Custo"
         )
         st.caption(
-            "💡 Dica: Dê dois cliques no 'Nome do Operador' ou no "
+            "Dica: Dê dois cliques no 'Nome do Operador' ou no "
             "'Centro de Custo' para atualizar. "
             "O dashboard será recalculado automaticamente."
         )
@@ -619,7 +619,7 @@ if menu_admin == "🛡️ Gestão de EPIs":
     # ABA 5: CADASTRAR/EDITAR PRODUTOS EPI
     # =====================================================================
     with aba_produtos:
-        st.write("### 🦺 Cadastro e Precificação de EPIs")
+        st.write("### Cadastro e Precificação de EPIs")
 
         with st.form("form_novo_epi", clear_on_submit=True):
             st.write("Adicionar Novo Produto EPI")
@@ -643,10 +643,10 @@ if menu_admin == "🛡️ Gestão de EPIs":
 
         if btn_salvar_produto:
             if not novo_nome_epi:
-                st.error("❌ O Nome / Descrição do EPI é obrigatório!")
+                st.error("O Nome / Descrição do EPI é obrigatório!")
             elif novo_ca_epi and not novo_ca_epi.isdigit():
                 st.error(
-                    "❌ O C.A. Padrão deve conter apenas números "
+                    "O C.A. Padrão deve conter apenas números "
                     "ou ficar em branco."
                 )
             else:
@@ -667,23 +667,23 @@ if menu_admin == "🛡️ Gestão de EPIs":
                     )
                     conn.commit()
                     st.success(
-                        f"✅ EPI '{novo_nome_epi}' cadastrado com valor "
+                        f"EPI '{novo_nome_epi}' cadastrado com valor "
                         f"de R$ {novo_valor_epi:.2f}!"
                     )
                     st.rerun()
                 except IntegrityError:
                     conn.rollback()
                     st.error(
-                        f"❌ Erro: Já existe um EPI cadastrado "
+                        f"Erro: Já existe um EPI cadastrado "
                         f"com o nome '{novo_nome_epi}'."
                     )
                 finally:
                     conn.close()
 
         st.markdown("---")
-        st.write("### 📝 Editar Catálogo de EPIs e Valores")
+        st.write("### Editar Catálogo de EPIs e Valores")
         st.caption(
-            "💡 Dica: Dê dois cliques no nome, C.A. padrão "
+            "Dica: Dê dois cliques no nome, C.A. padrão "
             "ou valor unitário para atualizar."
         )
 
@@ -753,7 +753,7 @@ if menu_admin == "🛡️ Gestão de EPIs":
                 except IntegrityError:
                     conn.rollback()
                     st.error(
-                        "❌ Erro: Já existe outro EPI com esse mesmo nome."
+                        "Erro: Já existe outro EPI com esse mesmo nome."
                     )
                 finally:
                     conn.close()
