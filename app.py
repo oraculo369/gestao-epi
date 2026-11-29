@@ -10,7 +10,7 @@ st.set_page_config(page_title="Módulo - EPIs", layout="wide")
 def conectar_banco():
     db_url = st.secrets.get("DATABASE_URL", "").strip()
     if not db_url:
-        raise ValueError("A variável DATABASE_URL não foi encontrada nos Secrets do Streamlit.")
+        raise ValueError("A variável DATABASE_URL não foi encontrada nos Secrets.")
     return psycopg2.connect(db_url, sslmode="require")
 
 
@@ -34,11 +34,12 @@ st.markdown("---")
 if menu_admin == "🛡️ Gestão de EPIs":
     st.subheader("Controle de Entrega e Ficha de EPIs")
 
-    aba_home, aba_cadastrar, aba_historico, aba_operadores = st.tabs([
+    aba_home, aba_cadastrar, aba_historico, aba_operadores, aba_produtos = st.tabs([
         "🏠 Indicadores e Gráficos",
         "📋 Registrar Nova Entrega",
         "🔍 Consultar Ficha de EPI por Operador",
-        "👥 Cadastrar/Editar Operadores"
+        "👥 Cadastrar/Editar Operadores",
+        "🦺 Cadastrar/Editar EPIs"
     ])
 
     try:
@@ -51,6 +52,7 @@ if menu_admin == "🛡️ Gestão de EPIs":
                 COALESCE(o.centro_custo, 'NÃO DEFINIDO') AS "Centro de Custo / Setor",
                 c.tipo_epi AS "EPI",
                 c.ca_numero AS "C.A.",
+                COALESCE(c.valor_unitario, 0.00)::FLOAT AS "Valor (R$)",
                 c.data_entrega AS "Data Entrega",
                 c.status AS "Status",
                 c.observacao AS "Notas/Validações"
@@ -70,28 +72,50 @@ if menu_admin == "🛡️ Gestão de EPIs":
             """,
             conn
         )
+        df_produtos_bd = carregar_dataframe(
+            """
+            SELECT 
+                id_epi AS "ID",
+                nome_epi AS "Nome do EPI",
+                COALESCE(ca_padrao, '') AS "C.A. Padrão",
+                valor_unitario::FLOAT AS "Valor Unitário (R$)"
+            FROM produtos_epi
+            ORDER BY nome_epi
+            """,
+            conn
+        )
         conn.close()
     except Exception as e:
         st.error(f"Erro ao conectar ou consultar o Supabase: {e}")
         st.stop()
 
+    # =====================================================================
+    # ABA 1: HOME (INDICADORES E GRÁFICOS)
+    # =====================================================================
     with aba_home:
         st.write("### 📈 Painel Visual e Filtros Analíticos de EPIs")
 
         if st.button("🔄 Atualizar Dados", key="btn_refresh_home"):
             st.rerun()
 
-        total_entregues = len(df_geral[df_geral["Status"] == "Entregue"]) if not df_geral.empty else 0
+        df_entregues = df_geral[df_geral["Status"] == "Entregue"] if not df_geral.empty else pd.DataFrame()
+        total_entregues = len(df_entregues)
         total_solicitados = len(df_geral[df_geral["Status"] == "Solicitado"]) if not df_geral.empty else 0
         total_operadores = len(df_operadores_bd)
+        custo_total_entregue = df_entregues["Valor (R$)"].sum() if not df_entregues.empty else 0.0
 
-        kpi1, kpi2, kpi3 = st.columns(3)
+        kpi1, kpi2, kpi3, kpi4 = st.columns(4)
         with kpi1:
-            st.metric(label="✅ Total de EPIs Entregues", value=total_entregues)
+            st.metric(label="✅ EPIs Entregues", value=total_entregues)
         with kpi2:
-            st.metric(label="⏳ Aguardando Entrega (Solicitados)", value=total_solicitados)
+            st.metric(label="⏳ Solicitados", value=total_solicitados)
         with kpi3:
-            st.metric(label="👷 Operadores Cadastrados", value=total_operadores)
+            st.metric(label="👷 Operadores", value=total_operadores)
+        with kpi4:
+            st.metric(
+                label="💰 Custo Total (Entregues)",
+                value=f"R$ {custo_total_entregue:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+            )
 
         st.markdown("---")
 
@@ -121,9 +145,9 @@ if menu_admin == "🛡️ Gestão de EPIs":
                 st.bar_chart(contagem_epis, horizontal=True, color="#3B82F6")
 
             with col_grafico2:
-                st.write("**🏭 Consumo de EPIs por Centro de Custo / Setor**")
-                contagem_setores = df_filtrado_home["Centro de Custo / Setor"].value_counts()
-                st.bar_chart(contagem_setores, horizontal=True, color="#EF4444")
+                st.write("**🏭 Custo de EPIs por Centro de Custo / Setor (R$)**")
+                custo_setores = df_filtrado_home.groupby("Centro de Custo / Setor")["Valor (R$)"].sum().sort_values(ascending=False)
+                st.bar_chart(custo_setores, horizontal=True, color="#10B981")
 
             st.markdown("---")
             st.write("### 🧮 Matriz Cruzada: Quantidade de EPIs por Centro de Custo / Setor")
@@ -138,15 +162,28 @@ if menu_admin == "🛡️ Gestão de EPIs":
                     aggfunc="count",
                     fill_value=0
                 )
-                st.dataframe(matriz_cruzada, width="stretch")
+                st.dataframe(matriz_cruzada, use_container_width=True)
 
+    # =====================================================================
+    # ABA 2: REGISTRAR NOVA ENTREGA
+    # =====================================================================
     with aba_cadastrar:
         if df_operadores_bd.empty:
             st.warning("⚠️ Nenhum operador cadastrado. Cadastre um operador na aba 'Cadastrar/Editar Operadores' antes de registrar entregas.")
+        elif df_produtos_bd.empty:
+            st.warning("⚠️ Nenhum EPI cadastrado. Cadastre um produto na aba 'Cadastrar/Editar EPIs' antes de registrar entregas.")
         else:
             opcoes_operadores = {
                 f"{row['Código']} - {row['Nome do Operador']} ({row['Centro de Custo']})": row["Código"]
                 for _, row in df_operadores_bd.iterrows()
+            }
+
+            mapa_produtos = {
+                row["Nome do EPI"]: {
+                    "ca": row["C.A. Padrão"],
+                    "valor": float(row["Valor Unitário (R$)"])
+                }
+                for _, row in df_produtos_bd.iterrows()
             }
 
             with st.form("form_entrega_epi", clear_on_submit=True):
@@ -159,18 +196,13 @@ if menu_admin == "🛡️ Gestão de EPIs":
                     )
                     tipo_epi = st.selectbox(
                         "Selecione o EPI entregue",
-                        [
-                            "Óculos de Proteção",
-                            "Luva de Raspa/Vaqueta",
-                            "Bota de Segurança com Biqueira",
-                            "Protetor Auricular (Plug/Abafador)",
-                            "Máscara de Solda",
-                            "Avental de Raspa",
-                            "Capacete de Segurança"
-                        ]
+                        options=list(mapa_produtos.keys()),
+                        format_func=lambda x: f"{x} — R$ {mapa_produtos[x]['valor']:.2f}"
                     )
                 with col2:
-                    ca_numero = st.text_input("Número do C.A. (Opcional - Apenas Números)")
+                    ca_numero = st.text_input(
+                        "Número do C.A. (Deixe em branco para usar o C.A. padrão cadastrado)"
+                    )
                     data_entrega = st.date_input("Data de Entrega do Equipamento", value=datetime.now().date())
 
                 obs_epi = st.text_area("Observações Adicionais (Ex: Substituição por desgaste)")
@@ -192,46 +224,93 @@ if menu_admin == "🛡️ Gestão de EPIs":
                     st.error("❌ Erro de Validação: O número do C.A. deve conter apenas números (ex: 12345) ou ficar em branco.")
                 else:
                     id_operador_epi = opcoes_operadores[operador_selecionado]
-                    obs_final = f"[{tipo_epi.upper()} OBRIGATÓRIO CONFIRMADO] {obs_epi}".strip()
-                    ca_final = ca_limpo if ca_limpo else "Não Informado"
+                    ca_padrao_epi = mapa_produtos[tipo_epi]["ca"].strip()
+                    valor_epi = mapa_produtos[tipo_epi]["valor"]
 
+                    if ca_limpo:
+                        ca_final = ca_limpo
+                    elif ca_padrao_epi:
+                        ca_final = ca_padrao_epi
+                    else:
+                        ca_final = "Não Informado"
+
+                    obs_final = f"[{tipo_epi.upper()} OBRIGATÓRIO CONFIRMADO] {obs_epi}".strip()
                     conn = conectar_banco()
                     cursor = conn.cursor()
                     cursor.execute(
                         """
-                        INSERT INTO controle_epis (id_operador, tipo_epi, ca_numero, data_entrega, status, observacao)
-                        VALUES (%s, %s, %s, %s, %s, %s)
+                        INSERT INTO controle_epis
+                            (id_operador, tipo_epi, ca_numero, valor_unitario, data_entrega, status, observacao)
+                        VALUES (%s, %s, %s, %s, %s, %s, %s)
                         """,
-                        (id_operador_epi, tipo_epi, ca_final, str(data_entrega), "Solicitado", obs_final)
+                        (
+                            id_operador_epi,
+                            tipo_epi,
+                            ca_final,
+                            valor_epi,
+                            str(data_entrega),
+                            "Solicitado",
+                            obs_final,
+                        ),
                     )
                     conn.commit()
                     conn.close()
-                    st.success(f"📦 Entrega de '{tipo_epi}' para {operador_selecionado} registrada com sucesso!")
+                    st.success(
+                        f"📦 Entrega de '{tipo_epi}' (R$ {valor_epi:.2f}) "
+                        f"para {operador_selecionado} registrada com sucesso!"
+                    )
                     st.rerun()
 
+    # =====================================================================
+    # ABA 3: CONSULTAR FICHA DE EPIS
+    # =====================================================================
     with aba_historico:
         st.write("### Histórico e Edição de Fichas de Cautela")
-        st.caption("💡 Dica: Dê dois cliques na coluna 'Status' para alterá-lo. O sistema salvará na hora!")
+        st.caption(
+            "💡 Dica: Dê dois cliques na coluna 'Status' para alterá-lo. "
+            "O sistema salvará na hora!"
+        )
 
         if df_geral.empty:
             st.info("Nenhuma entrega de EPI cadastrada no sistema.")
         else:
-            df_exibicao_limpa = df_geral[[
-                "ID", "Cód. Op", "Nome Operador", "Centro de Custo / Setor", "EPI", "C.A.", "Data Entrega", "Status", "Notas/Validações"
-            ]].copy()
+            df_exibicao_limpa = df_geral[
+                [
+                    "ID",
+                    "Cód. Op",
+                    "Nome Operador",
+                    "Centro de Custo / Setor",
+                    "EPI",
+                    "C.A.",
+                    "Valor (R$)",
+                    "Data Entrega",
+                    "Status",
+                    "Notas/Validações",
+                ]
+            ].copy()
 
             f1, f2 = st.columns(2)
             with f1:
-                lista_ops = ["TODOS"] + sorted(list(df_exibicao_limpa["Cód. Op"].unique()))
-                filtro_op_epi = st.selectbox("Filtrar ficha técnica por Operador:", lista_ops, key="filtro_op_consulta")
+                lista_ops = ["TODOS"] + sorted(
+                    list(df_exibicao_limpa["Cód. Op"].unique())
+                )
+                filtro_op_epi = st.selectbox(
+                    "Filtrar ficha técnica por Operador:",
+                    lista_ops,
+                    key="filtro_op_consulta",
+                )
             with f2:
                 lista_cc_ficha = ["TODOS"] + sorted(
-                    list(df_exibicao_limpa["Centro de Custo / Setor"].unique())
+                    list(
+                        df_exibicao_limpa[
+                            "Centro de Custo / Setor"
+                        ].unique()
+                    )
                 )
                 filtro_cc_epi = st.selectbox(
                     "Filtrar por Centro de Custo / Setor:",
                     lista_cc_ficha,
-                    key="filtro_cc_consulta"
+                    key="filtro_cc_consulta",
                 )
 
             if filtro_op_epi != "TODOS":
@@ -246,7 +325,7 @@ if menu_admin == "🛡️ Gestão de EPIs":
             df_exibicao_limpa = df_exibicao_limpa.reset_index(drop=True)
             df_editado = st.data_editor(
                 df_exibicao_limpa,
-                width="stretch",
+                use_container_width=True,
                 hide_index=True,
                 disabled=[
                     "ID",
@@ -255,17 +334,22 @@ if menu_admin == "🛡️ Gestão de EPIs":
                     "Centro de Custo / Setor",
                     "EPI",
                     "C.A.",
+                    "Valor (R$)",
                     "Data Entrega",
-                    "Notas/Validações"
+                    "Notas/Validações",
                 ],
                 column_config={
+                    "Valor (R$)": st.column_config.NumberColumn(
+                        "Valor (R$)",
+                        format="R$ %.2f",
+                    ),
                     "Status": st.column_config.SelectboxColumn(
                         "Status",
                         options=["Solicitado", "Entregue", "Reprovado", "Substituído"],
                         required=True,
-                    )
+                    ),
                 },
-                key="editor_fichas"
+                key="editor_fichas",
             )
 
             alteracoes = df_editado[
@@ -277,7 +361,7 @@ if menu_admin == "🛡️ Gestão de EPIs":
                 for _, row in alteracoes.iterrows():
                     cursor.execute(
                         "UPDATE controle_epis SET status = %s WHERE id_entrega = %s",
-                        (row["Status"], int(row["ID"]))
+                        (row["Status"], int(row["ID"])),
                     )
                 conn.commit()
                 conn.close()
@@ -285,20 +369,31 @@ if menu_admin == "🛡️ Gestão de EPIs":
                 st.rerun()
 
             st.markdown("---")
-            st.write("#### 📄 Exportar Ficha de Cautela para Auditoria / Assinatura (NR-06)")
+            st.write(
+                "#### 📄 Exportar Ficha de Cautela para Auditoria / Assinatura (NR-06)"
+            )
             df_exportacao = df_editado.copy()
-            df_exportacao["Assinatura / Visto do Operador"] = "__________________________"
-            csv_bytes = df_exportacao.to_csv(index=False, sep=";").encode("utf-8-sig")
+            df_exportacao["Assinatura / Visto do Operador"] = (
+                "__________________________"
+            )
+            csv_bytes = df_exportacao.to_csv(
+                index=False,
+                sep=";",
+            ).encode("utf-8-sig")
             nome_arquivo = (
-                f"ficha_epi_{filtro_op_epi}_{datetime.now().strftime('%Y%m%d')}.csv"
+                f"ficha_epi{filtro_op_epi}"
+                f"{datetime.now().strftime('%Y%m%d')}.csv"
             )
             st.download_button(
                 label="📥 Baixar Ficha de EPI (Abrir no Excel)",
                 data=csv_bytes,
                 file_name=nome_arquivo,
-                mime="text/csv"
+                mime="text/csv",
             )
 
+    # =====================================================================
+    # ABA 4: CADASTRAR/EDITAR OPERADORES
+    # =====================================================================
     with aba_operadores:
         st.write("### 👥 Gestão de Operadores e Centros de Custo")
         setores_padrao = [
@@ -308,14 +403,16 @@ if menu_admin == "🛡️ Gestão de EPIs":
             "USINAGEM",
             "ALMOXARIFADO",
             "MANUTENÇÃO",
-            "EXPEDIÇÃO"
+            "EXPEDIÇÃO",
         ]
         setores_banco = (
             list(df_operadores_bd["Centro de Custo"].unique())
             if not df_operadores_bd.empty
             else []
         )
-        lista_centros_custo = sorted(list(set(setores_padrao + setores_banco)))
+        lista_centros_custo = sorted(
+            list(set(setores_padrao + setores_banco))
+        )
 
         with st.form("form_novo_operador", clear_on_submit=True):
             st.write("Adicionar Novo Operador")
@@ -327,10 +424,15 @@ if menu_admin == "🛡️ Gestão de EPIs":
             with c3:
                 cc_selecionado = st.selectbox(
                     "Centro de Custo / Setor",
-                    options=lista_centros_custo + ["+ OUTRO (DIGITAR ABAIXO)"]
+                    options=(
+                        lista_centros_custo
+                        + ["+ OUTRO (DIGITAR ABAIXO)"]
+                    ),
                 )
+
             cc_customizado = st.text_input(
-                "Caso tenha escolhido '+ OUTRO', digite o nome do novo Centro de Custo:"
+                "Caso tenha escolhido '+ OUTRO', "
+                "digite o nome do novo Centro de Custo:"
             ).upper().strip()
             btn_salvar_op = st.form_submit_button("Cadastrar Operador")
 
@@ -341,19 +443,25 @@ if menu_admin == "🛡️ Gestão de EPIs":
                 else cc_selecionado
             )
             if not novo_id or not novo_nome:
-                st.error("❌ Os campos Código e Nome Completo são obrigatórios!")
+                st.error(
+                    "❌ Os campos Código e Nome Completo são obrigatórios!"
+                )
             elif not cc_final:
-                st.error("❌ Digite o nome do novo Centro de Custo ou selecione um da lista!")
+                st.error(
+                    "❌ Digite o nome do novo Centro de Custo ou "
+                    "selecione um da lista!"
+                )
             else:
                 conn = conectar_banco()
                 cursor = conn.cursor()
                 try:
                     cursor.execute(
                         """
-                        INSERT INTO operadores (id_operador, nome, centro_custo)
+                        INSERT INTO operadores
+                            (id_operador, nome, centro_custo)
                         VALUES (%s, %s, %s)
                         """,
-                        (novo_id, novo_nome, cc_final)
+                        (novo_id, novo_nome, cc_final),
                     )
                     conn.commit()
                     st.success(
@@ -364,16 +472,20 @@ if menu_admin == "🛡️ Gestão de EPIs":
                 except IntegrityError:
                     conn.rollback()
                     st.error(
-                        f"❌ Erro: O código '{novo_id}' já está em uso por outro operador."
+                        f"❌ Erro: O código '{novo_id}' já está em uso "
+                        "por outro operador."
                     )
                 finally:
                     conn.close()
 
         st.markdown("---")
-        st.write("### 📝 Editar Operadores e Transferir Setor / Centro de Custo")
+        st.write(
+            "### 📝 Editar Operadores e Transferir Setor / Centro de Custo"
+        )
         st.caption(
-            "💡 Dica: Dê dois cliques no 'Nome do Operador' ou no 'Centro de Custo' "
-            "para atualizar. O dashboard será recalculado automaticamente."
+            "💡 Dica: Dê dois cliques no 'Nome do Operador' ou no "
+            "'Centro de Custo' para atualizar. "
+            "O dashboard será recalculado automaticamente."
         )
 
         if df_operadores_bd.empty:
@@ -382,7 +494,7 @@ if menu_admin == "🛡️ Gestão de EPIs":
             df_ops_base = df_operadores_bd.reset_index(drop=True)
             df_ops_editado = st.data_editor(
                 df_ops_base,
-                width="stretch",
+                use_container_width=True,
                 hide_index=True,
                 disabled=["Código"],
                 column_config={
@@ -392,20 +504,29 @@ if menu_admin == "🛡️ Gestão de EPIs":
                         required=True,
                     )
                 },
-                key="editor_operadores"
+                key="editor_operadores",
             )
-
             alteracoes_op = df_ops_editado[
-                (df_ops_editado["Nome do Operador"] != df_ops_base["Nome do Operador"])
-                | (df_ops_editado["Centro de Custo"] != df_ops_base["Centro de Custo"])
+                (
+                    df_ops_editado["Nome do Operador"]
+                    != df_ops_base["Nome do Operador"]
+                )
+                | (
+                    df_ops_editado["Centro de Custo"]
+                    != df_ops_base["Centro de Custo"]
+                )
             ]
             if not alteracoes_op.empty:
                 conn = conectar_banco()
                 cursor = conn.cursor()
                 try:
                     for _, row in alteracoes_op.iterrows():
-                        novo_nome_limpo = str(row["Nome do Operador"]).upper().strip()
-                        novo_cc_limpo = str(row["Centro de Custo"]).upper().strip()
+                        novo_nome_limpo = str(
+                            row["Nome do Operador"]
+                        ).upper().strip()
+                        novo_cc_limpo = str(
+                            row["Centro de Custo"]
+                        ).upper().strip()
                         if novo_nome_limpo and novo_cc_limpo:
                             cursor.execute(
                                 """
@@ -413,10 +534,161 @@ if menu_admin == "🛡️ Gestão de EPIs":
                                 SET nome = %s, centro_custo = %s
                                 WHERE id_operador = %s
                                 """,
-                                (novo_nome_limpo, novo_cc_limpo, row["Código"])
+                                (
+                                    novo_nome_limpo,
+                                    novo_cc_limpo,
+                                    row["Código"],
+                                ),
                             )
                     conn.commit()
-                    st.success("Dados do operador atualizados com sucesso!")
+                    st.success(
+                        "Dados do operador atualizados com sucesso!"
+                    )
                     st.rerun()
+                finally:
+                    conn.close()
+
+    # =====================================================================
+    # ABA 5: CADASTRAR/EDITAR PRODUTOS EPI
+    # =====================================================================
+    with aba_produtos:
+        st.write("### 🦺 Cadastro e Precificação de EPIs")
+
+        with st.form("form_novo_epi", clear_on_submit=True):
+            st.write("Adicionar Novo Produto EPI")
+            p1, p2, p3 = st.columns([2.5, 1, 1])
+            with p1:
+                novo_nome_epi = st.text_input(
+                    "Nome / Descrição do EPI (Ex: Luva Nitrílica)"
+                ).strip()
+            with p2:
+                novo_ca_epi = st.text_input(
+                    "C.A. Padrão (Opcional)"
+                ).strip()
+            with p3:
+                novo_valor_epi = st.number_input(
+                    "Valor Unitário (R$)",
+                    min_value=0.0,
+                    step=0.50,
+                    format="%.2f",
+                )
+            btn_salvar_produto = st.form_submit_button("Cadastrar EPI")
+
+        if btn_salvar_produto:
+            if not novo_nome_epi:
+                st.error("❌ O Nome / Descrição do EPI é obrigatório!")
+            elif novo_ca_epi and not novo_ca_epi.isdigit():
+                st.error(
+                    "❌ O C.A. Padrão deve conter apenas números "
+                    "ou ficar em branco."
+                )
+            else:
+                conn = conectar_banco()
+                cursor = conn.cursor()
+                try:
+                    cursor.execute(
+                        """
+                        INSERT INTO produtos_epi
+                            (nome_epi, ca_padrao, valor_unitario)
+                        VALUES (%s, %s, %s)
+                        """,
+                        (
+                            novo_nome_epi,
+                            novo_ca_epi if novo_ca_epi else None,
+                            float(novo_valor_epi),
+                        ),
+                    )
+                    conn.commit()
+                    st.success(
+                        f"✅ EPI '{novo_nome_epi}' cadastrado com valor "
+                        f"de R$ {novo_valor_epi:.2f}!"
+                    )
+                    st.rerun()
+                except IntegrityError:
+                    conn.rollback()
+                    st.error(
+                        f"❌ Erro: Já existe um EPI cadastrado com o nome "
+                        f"'{novo_nome_epi}'."
+                    )
+                finally:
+                    conn.close()
+
+        st.markdown("---")
+        st.write("### 📝 Editar Catálogo de EPIs e Valores")
+        st.caption(
+            "💡 Dica: Dê dois cliques no nome, C.A. padrão ou "
+            "valor unitário para atualizar."
+        )
+
+        if df_produtos_bd.empty:
+            st.info("Nenhum EPI cadastrado no catálogo.")
+        else:
+            df_prod_base = df_produtos_bd.reset_index(drop=True)
+            df_prod_editado = st.data_editor(
+                df_prod_base,
+                use_container_width=True,
+                hide_index=True,
+                disabled=["ID"],
+                column_config={
+                    "Valor Unitário (R$)": st.column_config.NumberColumn(
+                        "Valor Unitário (R$)",
+                        min_value=0.0,
+                        step=0.50,
+                        format="R$ %.2f",
+                        required=True,
+                    )
+                },
+                key="editor_produtos_epi",
+            )
+            alteracoes_prod = df_prod_editado[
+                (
+                    df_prod_editado["Nome do EPI"]
+                    != df_prod_base["Nome do EPI"]
+                )
+                | (
+                    df_prod_editado["C.A. Padrão"]
+                    != df_prod_base["C.A. Padrão"]
+                )
+                | (
+                    df_prod_editado["Valor Unitário (R$)"]
+                    != df_prod_base["Valor Unitário (R$)"]
+                )
+            ]
+            if not alteracoes_prod.empty:
+                conn = conectar_banco()
+                cursor = conn.cursor()
+                try:
+                    for _, row in alteracoes_prod.iterrows():
+                        nome_limpo = str(row["Nome do EPI"]).strip()
+                        ca_limpo = str(row["C.A. Padrão"]).strip()
+                        valor_limpo = float(
+                            row["Valor Unitário (R$)"]
+                        )
+                        if nome_limpo:
+                            cursor.execute(
+                                """
+                                UPDATE produtos_epi
+                                SET nome_epi = %s,
+                                    ca_padrao = %s,
+                                    valor_unitario = %s
+                                WHERE id_epi = %s
+                                """,
+                                (
+                                    nome_limpo,
+                                    ca_limpo if ca_limpo else None,
+                                    valor_limpo,
+                                    int(row["ID"]),
+                                ),
+                            )
+                    conn.commit()
+                    st.success(
+                        "Catálogo de EPIs atualizado com sucesso!"
+                    )
+                    st.rerun()
+                except IntegrityError:
+                    conn.rollback()
+                    st.error(
+                        "❌ Erro: Já existe outro EPI com esse mesmo nome."
+                    )
                 finally:
                     conn.close()
