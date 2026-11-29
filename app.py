@@ -1,16 +1,22 @@
 import streamlit as st
-import sqlite3
+import psycopg2
+from psycopg2 import IntegrityError
 import pandas as pd
 from datetime import datetime
 
-# Configuração da página para o Gerente
 st.set_page_config(page_title="Módulo - EPIs", layout="wide")
 
 
 def conectar_banco():
-    conn = sqlite3.connect("producao.db")
-    conn.execute("PRAGMA foreign_keys = ON;")
-    return conn
+    return psycopg2.connect(st.secrets["DATABASE_URL"], sslmode="require")
+
+
+def carregar_dataframe(query, conn):
+    with conn.cursor() as cur:
+        cur.execute(query)
+        dados = cur.fetchall()
+        colunas = [desc[0] for desc in cur.description]
+    return pd.DataFrame(dados, columns=colunas)
 
 
 st.markdown("# 📊 Painel Administrativo — Gestão Geral")
@@ -32,47 +38,46 @@ if menu_admin == "🛡️ Gestão de EPIs":
         "👥 Cadastrar/Editar Operadores"
     ])
 
-    # --- BUSCA DE DADOS COM CENTRO DE CUSTO DO OPERADOR ---
-    conn = conectar_banco()
-    query_completa = """
-        SELECT 
-            c.id_entrega AS [ID],
-            c.id_operador AS [Cód. Op],
-            COALESCE(o.nome, 'OPERADOR NÃO ENCONTRADO') AS [Nome Operador],
-            COALESCE(o.centro_custo, 'NÃO DEFINIDO') AS [Centro de Custo / Setor],
-            c.tipo_epi AS [EPI],
-            c.ca_numero AS [C.A.],
-            c.data_entrega AS [Data Entrega],
-            c.status AS [Status],
-            c.observacao AS [Notas/Validações]
-        FROM controle_epis c
-        LEFT JOIN operadores o ON UPPER(c.id_operador) = UPPER(o.id_operador)
-        ORDER BY c.id_entrega DESC
-    """
-    df_geral = pd.read_sql_query(query_completa, conn)
-    df_operadores_bd = pd.read_sql_query(
+    try:
+        conn = conectar_banco()
+        query_completa = """
+            SELECT 
+                c.id_entrega AS "ID",
+                c.id_operador AS "Cód. Op",
+                COALESCE(o.nome, 'OPERADOR NÃO ENCONTRADO') AS "Nome Operador",
+                COALESCE(o.centro_custo, 'NÃO DEFINIDO') AS "Centro de Custo / Setor",
+                c.tipo_epi AS "EPI",
+                c.ca_numero AS "C.A.",
+                c.data_entrega AS "Data Entrega",
+                c.status AS "Status",
+                c.observacao AS "Notas/Validações"
+            FROM controle_epis c
+            LEFT JOIN operadores o ON UPPER(c.id_operador) = UPPER(o.id_operador)
+            ORDER BY c.id_entrega DESC
         """
-        SELECT 
-            id_operador AS [Código], 
-            nome AS [Nome do Operador], 
-            COALESCE(centro_custo, 'NÃO DEFINIDO') AS [Centro de Custo] 
-        FROM operadores 
-        ORDER BY id_operador
-        """,
-        conn
-    )
-    conn.close()
+        df_geral = carregar_dataframe(query_completa, conn)
+        df_operadores_bd = carregar_dataframe(
+            """
+            SELECT 
+                id_operador AS "Código", 
+                nome AS "Nome do Operador", 
+                COALESCE(centro_custo, 'NÃO DEFINIDO') AS "Centro de Custo" 
+            FROM operadores 
+            ORDER BY id_operador
+            """,
+            conn
+        )
+        conn.close()
+    except Exception as e:
+        st.error(f"Erro ao conectar ou consultar o Supabase: {e}")
+        st.stop()
 
-    # =====================================================================
-    # ABA 1: HOME (INDICADORES E GRÁFICOS)
-    # =====================================================================
     with aba_home:
         st.write("### 📈 Painel Visual e Filtros Analíticos de EPIs")
 
         if st.button("🔄 Atualizar Dados", key="btn_refresh_home"):
             st.rerun()
 
-        # Cartões de Resumo (KPIs)
         total_entregues = len(df_geral[df_geral["Status"] == "Entregue"]) if not df_geral.empty else 0
         total_solicitados = len(df_geral[df_geral["Status"] == "Solicitado"]) if not df_geral.empty else 0
         total_operadores = len(df_operadores_bd)
@@ -132,9 +137,6 @@ if menu_admin == "🛡️ Gestão de EPIs":
                 )
                 st.dataframe(matriz_cruzada, width="stretch")
 
-    # =====================================================================
-    # ABA 2: REGISTRAR NOVA ENTREGA
-    # =====================================================================
     with aba_cadastrar:
         if df_operadores_bd.empty:
             st.warning("⚠️ Nenhum operador cadastrado. Cadastre um operador na aba 'Cadastrar/Editar Operadores' antes de registrar entregas.")
@@ -195,7 +197,7 @@ if menu_admin == "🛡️ Gestão de EPIs":
                     cursor.execute(
                         """
                         INSERT INTO controle_epis (id_operador, tipo_epi, ca_numero, data_entrega, status, observacao)
-                        VALUES (?, ?, ?, ?, ?, ?)
+                        VALUES (%s, %s, %s, %s, %s, %s)
                         """,
                         (id_operador_epi, tipo_epi, ca_final, str(data_entrega), "Solicitado", obs_final)
                     )
@@ -204,9 +206,6 @@ if menu_admin == "🛡️ Gestão de EPIs":
                     st.success(f"📦 Entrega de '{tipo_epi}' para {operador_selecionado} registrada com sucesso!")
                     st.rerun()
 
-    # =====================================================================
-    # ABA 3: CONSULTAR FICHA DE EPIS
-    # =====================================================================
     with aba_historico:
         st.write("### Histórico e Edição de Fichas de Cautela")
         st.caption("💡 Dica: Dê dois cliques na coluna 'Status' para alterá-lo. O sistema salvará na hora!")
@@ -274,7 +273,7 @@ if menu_admin == "🛡️ Gestão de EPIs":
                 cursor = conn.cursor()
                 for _, row in alteracoes.iterrows():
                     cursor.execute(
-                        "UPDATE controle_epis SET status = ? WHERE id_entrega = ?",
+                        "UPDATE controle_epis SET status = %s WHERE id_entrega = %s",
                         (row["Status"], int(row["ID"]))
                     )
                 conn.commit()
@@ -282,11 +281,10 @@ if menu_admin == "🛡️ Gestão de EPIs":
                 st.success("Alterações de status salvas com sucesso!")
                 st.rerun()
 
-            # Exportação NR-06
             st.markdown("---")
             st.write("#### 📄 Exportar Ficha de Cautela para Auditoria / Assinatura (NR-06)")
             df_exportacao = df_editado.copy()
-            df_exportacao["Assinatura / Visto do Operador"] = "____________________________"
+            df_exportacao["Assinatura / Visto do Operador"] = "__________________________"
             csv_bytes = df_exportacao.to_csv(index=False, sep=";").encode("utf-8-sig")
             nome_arquivo = (
                 f"ficha_epi_{filtro_op_epi}_{datetime.now().strftime('%Y%m%d')}.csv"
@@ -298,12 +296,8 @@ if menu_admin == "🛡️ Gestão de EPIs":
                 mime="text/csv"
             )
 
-    # =====================================================================
-    # ABA 4: CADASTRAR/EDITAR OPERADORES
-    # =====================================================================
     with aba_operadores:
         st.write("### 👥 Gestão de Operadores e Centros de Custo")
-
         setores_padrao = [
             "SOLDAGEM",
             "MONTAGEM GERAL",
@@ -354,7 +348,7 @@ if menu_admin == "🛡️ Gestão de EPIs":
                     cursor.execute(
                         """
                         INSERT INTO operadores (id_operador, nome, centro_custo)
-                        VALUES (?, ?, ?)
+                        VALUES (%s, %s, %s)
                         """,
                         (novo_id, novo_nome, cc_final)
                     )
@@ -364,7 +358,8 @@ if menu_admin == "🛡️ Gestão de EPIs":
                         f"'{cc_final}' com sucesso!"
                     )
                     st.rerun()
-                except sqlite3.IntegrityError:
+                except IntegrityError:
+                    conn.rollback()
                     st.error(
                         f"❌ Erro: O código '{novo_id}' já está em uso por outro operador."
                     )
@@ -412,8 +407,8 @@ if menu_admin == "🛡️ Gestão de EPIs":
                             cursor.execute(
                                 """
                                 UPDATE operadores
-                                SET nome = ?, centro_custo = ?
-                                WHERE id_operador = ?
+                                SET nome = %s, centro_custo = %s
+                                WHERE id_operador = %s
                                 """,
                                 (novo_nome_limpo, novo_cc_limpo, row["Código"])
                             )
